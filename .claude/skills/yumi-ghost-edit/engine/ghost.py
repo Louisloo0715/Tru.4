@@ -35,6 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfx, audio, lipsync, render, foley  # noqa: E402
 
 W, H, FPS, SR = 1920, 1080, 30, 48000
+CALM = False  # set from edl["calm_fx"] / CALM_FX=1: no flash/flicker transitions, no card flicker (for Shorts)
 rng = np.random.default_rng(11)
 
 
@@ -574,6 +575,8 @@ class BrollReader:
 def main():
     args = sys.argv[1:]
     edl = json.load(open(args[0])); out_path = args[1]
+    global CALM
+    CALM = bool(edl.get("calm_fx")) or os.environ.get("CALM_FX") == "1"
     stills = [float(x) for x in args[args.index("--stills") + 1].split(",")] if "--stills" in args else None
     rng_ = [float(x) for x in args[args.index("--range") + 1].split(",")] if "--range" in args else None
     video_only = "--video-only" in args
@@ -861,7 +864,7 @@ def main():
             for t0, t1, img in cards:
                 if t0 <= t < t1:
                     dt = t - t0
-                    flick = 1.0 if dt > 0.25 else (0.3 if rng.random() < 0.4 else 1.0)
+                    flick = 1.0 if (dt > 0.25 or CALM) else (0.3 if rng.random() < 0.4 else 1.0)
                     sc = 1.08 - 0.08 * min(1, dt / 0.2)
                     im = scale(img, sc)
                     cx_ = 500 if mode == "host" else W // 2
@@ -869,6 +872,8 @@ def main():
                          min(1, dt / 0.08) * flick * min(1, (t1 - t) / 0.15))
             # transitions into block
             tr_ = bl.get("trans", "cut")
+            if CALM and tr_ in ("flash", "flicker"):
+                tr_ = "cut"  # Shorts: no strobes / white flashes (user: "不要一直閃")
             if tr_ == "flash" and lt < 0.12:
                 a = 1 - lt / 0.12; fr = fr * (1 - a) + np.array([255, 245, 240]) * a
             elif tr_ == "flicker" and lt < 0.6 and rng.random() < 0.45:

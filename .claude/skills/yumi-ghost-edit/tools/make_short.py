@@ -3,7 +3,9 @@
 
 usage: python3 -I make_short.py master.mp4 out.mp4 --segs "0-6.1,84.35-86.65,..." \
          --title "半夜坐錯車" --kicker "玉米親身經歷" --end1 "到底是誰叫的車？" --end2 "完整故事 ▶ 看長片" \
-         [--end-audio music_stem.wav@176.7] [--crop-w 1160] [--voice voice_stem.wav]
+         [--end-audio music_stem.wav@176.7] [--crop-w 960] [--calm-edl edl.json] [--voice voice_stem.wav]
+  --calm-edl: re-render each segment's picture from the EDL with CALM_FX=1 (no white flashes, no strobe flicker,
+             no card flicker; audio still comes from the master) — Shorts must not strobe (user: "不要一直閃").
   --voice: the master's voice stem (STEMS_DIR voice.wav); segments are snapped to real silence so no line is cut off.
 
 Layout (1080x1920): dark blurred copy of the frame's top 72 % (no ghost subtitles) fills the screen; the master is centre-cropped to crop-w x 1080
@@ -99,19 +101,28 @@ def main():
     segs = [tuple(float(x) for x in s.split("-")) for s in arg("--segs").split(",")]
     if arg("--voice"):  # snap every segment to real silence so no sentence is cut off (user: "讓人把話說完")
         segs = snap(segs, arg("--voice"), words=json.load(open(arg("--words"))) if arg("--words") else None)
-    cw = int(arg("--crop-w", 1160)); fh = round(1080 * W / cw / 2) * 2
+    cw = int(arg("--crop-w", 960)); FY = int(arg("--fg-y", 380)); fh = round(1080 * W / cw / 2) * 2
     tmp = tempfile.mkdtemp()
     title = os.path.join(tmp, "title.png"); endc = os.path.join(tmp, "end.png")
     text_png([(arg("--kicker", ""), 44, (200, 196, 190), True), (arg("--title", ""), 120, (240, 238, 232), True)], title)
     text_png([(arg("--end1", ""), 92, (232, 34, 38), True), (arg("--end2", ""), 64, (240, 238, 232), False)], endc)
     # 1) cut + join segments (16:9), 40 ms audio fades at every joint
     parts = []
+    eng = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine", "ghost.py")
     for i, (a, b) in enumerate(segs):
         p = os.path.join(tmp, f"s{i}.mp4"); d = b - a
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{a}", "-i", master, "-t", f"{d}",
-                        "-af", f"afade=t=in:d=0.04,afade=t=out:st={max(0, d - 0.04)}:d=0.04",
-                        "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-c:a", "pcm_s16le", p], check=True)
+        if arg("--calm-edl"):
+            vv = os.path.join(tmp, f"v{i}.mp4")
+            subprocess.run(["python3", "-I", eng, arg("--calm-edl"), vv, "--video-only", "--range", f"{a},{b}"],
+                           check=True, env=dict(os.environ, CALM_FX="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            vin = ["-i", vv, "-ss", f"{a}", "-t", f"{d}", "-i", master, "-map", "0:v", "-map", "1:a", "-t", f"{d}"]
+        else:
+            vin = ["-ss", f"{a}", "-i", master, "-t", f"{d}"]
+        subprocess.run(["ffmpeg", "-v", "error", "-y"] + vin +
+                       ["-af", f"afade=t=in:d=0.04,afade=t=out:st={max(0, d - 0.04)}:d=0.04",
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "14", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", p], check=True)
         parts.append(p)
+        print(f"  part {i}: {a:.2f}-{b:.2f} ({d:.1f}s)", flush=True)
     # end card: last frame of the final segment darkened, with a hit + optional music tail
     last = os.path.join(tmp, "last.png")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-sseof", "-0.1", "-i", parts[-1], "-frames:v", "1", last], check=True)
@@ -133,9 +144,9 @@ def main():
     # 2) 9:16 compose + loudness
     fc = (f"[0:v]split[a][b];[a]crop=iw:ih*0.72:0:0,scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
           f"boxblur=40:3,eq=brightness=-0.42[bg];"
-          f"[b]crop={cw}:1080:(iw-{cw})/2:0,scale={W}:{fh}[fg];[bg][fg]overlay=0:470[v1];"
-          f"[v1][1:v]overlay=(W-w)/2:180[v2];"
-          f"[v2][2:v]overlay=(W-w)/2:470+({fh}-h)/2:enable='gte(t,{t_end:.2f})'[v]")
+          f"[b]crop={cw}:1080:(iw-{cw})/2:0,scale={W}:{fh}[fg];[bg][fg]overlay=0:{FY}[v1];"
+          f"[v1][1:v]overlay=(W-w)/2:{FY}-h-20[v2];"
+          f"[v2][2:v]overlay=(W-w)/2:{FY}+({fh}-h)/2:enable='gte(t,{t_end:.2f})'[v]")
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", joined, "-i", title, "-i", endc, "-filter_complex", fc, "-map", "[v]",
                     "-map", "0:a", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000",
                     "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-pix_fmt", "yuv420p", "-r", "30",
