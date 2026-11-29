@@ -101,6 +101,12 @@ pip install opencv-python-headless scipy pypinyin faster-whisper fonttools brotl
 - **不要用**：抽象的「一排排動物眼睛」素材（使用者覺得怪）。
 - **桌子**：`assets/studio/desk.webp` 是使用者 2026-11 給的新版（單把手馬克杯，放在玉米前面是對的）。第一集嫌「杯子怪」是指舊圖的**雙把手**杯，不是位置；舊的去杯版留在 `desk_v1_nomug.webp`。
 
+## 3b. Shorts（從長片剪）
+`python3 -I tools/make_short.py master.mp4 short.mp4 --segs "a-b,..." --title "…" --kicker "…" --end1 "…" --end2 "完整故事 ▶ 看長片" --end-audio stems/music.wav@秒數`
+- 約 55 秒，結構：冷開場那一句當鉤子 → 故事只留推進劇情的句子 → 停在最大的懸念（不講答案）→ 2.6 秒結尾卡導去長片。
+- 版面 1080x1920：上方系列標題、中間長片置中裁 1160 寬（保留燒進去的字幕和字卡）、背景用畫面上 72% 模糊壓暗（避免字幕鬼影），底部 350px 不放重要東西（Shorts 介面會蓋住）。
+- 段落接點 40ms 淡入淡出，整支 loudnorm −14 LUFS。挑段落用長片的字幕檔時間。
+
 ## 4. 已知限制
 - 語音辨識錯字多（尤其馬來西亞口音、後段會跑成簡體），字幕必須人工校對。
 - 玉米素材只有 512px，主持畫面放大後偏軟；有高解析度原圖要換掉 `assets/mascot`。

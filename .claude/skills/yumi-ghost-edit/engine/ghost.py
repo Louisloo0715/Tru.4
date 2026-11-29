@@ -632,9 +632,13 @@ def main():
         cards = []  # (t0, t1, img)
         titles = []; chapters = []
         for bi, bl in enumerate(tl.blocks):
-            for ci, c in enumerate(bl.get("cards", [])):
-                t0 = bl["t0"] + c["t"] if "t" in c else tl.src2out(c["src_t"], bi)
+            cl = bl.get("cards", [])
+            starts = [bl["t0"] + c["t"] if "t" in c else tl.src2out(c["src_t"], bi) for c in cl]
+            for ci, c in enumerate(cl):
+                t0 = starts[ci]
                 t1 = bl["t1"] if c.get("hold", "block") == "block" else t0 + c["hold"]
+                if ci + 1 < len(cl):
+                    t1 = min(t1, starts[ci + 1] - 0.03)  # never overlap the next card of the same block
                 cards.append((t0, t1, card_image(c["lines"], seed=bi * 10 + ci)))
             if "title" in bl:
                 T = bl["title"]; titles.append((bl["t0"], bl["t1"], title_image(T["line1"], T["line2"], T.get("strip"))))
