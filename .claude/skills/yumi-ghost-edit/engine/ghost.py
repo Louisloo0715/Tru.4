@@ -886,9 +886,10 @@ def main():
                 over(fr, TAG, 40, 30, 0.95)
             title_on = any(t0 <= t < t1 for t0, t1, _ in titles + chapters)
             if not title_on:
-                for a, b, Ls in subs:
-                    if a <= t < b:
-                        draw_sub(fr, Ls, t - a)
+                act = [(a, b, Ls) for a, b, Ls in subs if a <= t < b]
+                if act:  # only the newest line: two subtitles must never sit on top of each other
+                    a, b, Ls = max(act, key=lambda x: x[0])
+                    draw_sub(fr, Ls, t - a)
             out = np.clip(fr, 0, 255).astype(np.uint8)
             if still_frames is not None:
                 pth = os.path.splitext(out_path)[0] + f"_still_{t:07.2f}.jpg"

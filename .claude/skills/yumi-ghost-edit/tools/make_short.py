@@ -99,8 +99,14 @@ def text_png(lines, path, w=W, h=None):
 def main():
     master, out = sys.argv[1], sys.argv[2]
     segs = [tuple(float(x) for x in s.split("-")) for s in arg("--segs").split(",")]
+    req = list(segs)  # requested (subtitle-based) ranges: the PICTURE stays inside these
     if arg("--voice"):  # snap every segment to real silence so no sentence is cut off (user: "讓人把話說完")
         segs = snap(segs, arg("--voice"), words=json.load(open(arg("--words"))) if arg("--words") else None)
+    def vis_range(a, b):  # picture window: the union of requested ranges this snapped segment covers, clipped to it
+        cov = [(ra, rb) for ra, rb in req if rb > a and ra < b]
+        if not cov:
+            return a, b
+        return max(a, min(r[0] for r in cov)), min(b, max(r[1] for r in cov))
     cw = int(arg("--crop-w", 960)); FY = int(arg("--fg-y", 380)); fh = round(1080 * W / cw / 2) * 2
     tmp = tempfile.mkdtemp()
     title = os.path.join(tmp, "title.png"); endc = os.path.join(tmp, "end.png")
@@ -112,10 +118,24 @@ def main():
     for i, (a, b) in enumerate(segs):
         p = os.path.join(tmp, f"s{i}.mp4"); d = b - a
         if arg("--calm-edl"):
+            va, vb = vis_range(a, b)  # audio a..b (whole sentence), picture va..vb, edges held as still frames
             vv = os.path.join(tmp, f"v{i}.mp4")
-            subprocess.run(["python3", "-I", eng, arg("--calm-edl"), vv, "--video-only", "--range", f"{a},{b}"],
+            subprocess.run(["python3", "-I", eng, arg("--calm-edl"), vv, "--video-only", "--range", f"{va},{vb}"],
                            check=True, env=dict(os.environ, CALM_FX="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            vin = ["-i", vv, "-ss", f"{a}", "-t", f"{d}", "-i", master, "-map", "0:v", "-map", "1:a", "-t", f"{d}"]
+            # trim stray picture changes in the first/last 0.4 s (title card, host flash, previous subtitle...)
+            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", vv, "-vf", "scale=96:54,format=gray", "-f", "rawvideo", "-"],
+                                 capture_output=True).stdout
+            fr_ = np.frombuffer(raw, np.uint8).reshape(-1, 54, 96).astype(np.float32)
+            jumps = [k for k in range(1, len(fr_)) if np.abs(fr_[k] - fr_[k - 1]).mean() > 12]
+            n_ = len(fr_); head = max([k for k in jumps if k <= 12], default=0); tail = min([k for k in jumps if k >= n_ - 12], default=n_)
+            if head or tail < n_:
+                trimmed = os.path.join(tmp, f"v{i}t.mp4")
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", vv, "-vf", f"trim=start_frame={head}:end_frame={tail},setpts=PTS-STARTPTS",
+                                "-c:v", "libx264", "-preset", "fast", "-crf", "14", trimmed], check=True)
+                print(f"    trimmed {head} head / {n_ - tail} tail frames", flush=True)
+                vv = trimmed; va += head / 30; vb -= (n_ - tail) / 30
+            pad = f"tpad=start_mode=clone:start_duration={va - a:.3f}:stop_mode=clone:stop_duration={b - vb + 0.1:.3f}"
+            vin = ["-i", vv, "-ss", f"{a}", "-t", f"{d}", "-i", master, "-map", "0:v", "-map", "1:a", "-t", f"{d}", "-vf", pad]
         else:
             vin = ["-ss", f"{a}", "-i", master, "-t", f"{d}"]
         subprocess.run(["ffmpeg", "-v", "error", "-y"] + vin +
