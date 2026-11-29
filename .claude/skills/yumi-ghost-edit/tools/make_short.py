@@ -3,14 +3,15 @@
 
 usage: python3 -I make_short.py master.mp4 out.mp4 --segs "0-6.1,84.35-86.65,..." \
          --title "半夜坐錯車" --kicker "玉米親身經歷" --end1 "到底是誰叫的車？" --end2 "完整故事 ▶ 看長片" \
-         [--end-audio music_stem.wav@176.7] [--crop-w 1160]
+         [--end-audio music_stem.wav@176.7] [--crop-w 1160] [--voice voice_stem.wav]
+  --voice: the master's voice stem (STEMS_DIR voice.wav); segments are snapped to real silence so no line is cut off.
 
 Layout (1080x1920): dark blurred copy of the frame's top 72 % (no ghost subtitles) fills the screen; the master is centre-cropped to crop-w x 1080
 (keeps the burned-in subtitles and centred cards), scaled to 1080 wide and placed at y=470; title block on top
 (y≈170-380); nothing important in the bottom 350 px (Shorts UI). Segments are joined with 40 ms audio fades so cuts
 don't click; an end card (2.6 s) closes it, then the whole thing is loudness-normalised to -14 LUFS.
 """
-import os, subprocess, sys, tempfile
+import json, os, subprocess, sys, tempfile
 import numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine"))
@@ -21,6 +22,63 @@ W, H = 1080, 1920
 
 def arg(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+
+
+def snap(segs, voice_wav, thr=-40.0, hold=0.15, max_end=0.8, max_start=0.4, words=None):
+    """extend ends until the voice stays quiet for `hold` s, pull starts back to where the sound begins; merge overlaps.
+    With `words` (faster-whisper word timestamps of the master's voice, [{"s","e","w"}]) a segment starts on its first
+    word and ends after its last word, and never reaches into the neighbouring (skipped) sentence."""
+    import wave
+    w = wave.open(voice_wav); sr = w.getframerate()
+    v = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+    if w.getnchannels() > 1:
+        v = v.reshape(-1, w.getnchannels()).mean(1)
+    loud = lambda t: 20 * np.log10(np.sqrt((v[max(0, int(t * sr)):int((t + 0.02) * sr)] ** 2).mean()) + 1e-9) > thr
+    out = []
+    if words:
+        lvl = lambda t: np.sqrt((v[max(0, int(t * sr)):int((t + 0.03) * sr)] ** 2).mean())
+        def valley(lo, hi):  # quietest 30 ms between two words (or the start of a real pause)
+            grid = np.arange(lo, max(hi, lo + 0.02), 0.01)
+            for t in grid:
+                if not any(loud(t + k * 0.01) for k in range(int(hold / 0.01))):
+                    return t + 0.08
+            return float(grid[int(np.argmin([lvl(t) for t in grid]))])
+        for a, b in segs:
+            ins = [i for i, w in enumerate(words) if a + 0.05 <= (w["s"] + w["e"]) / 2 <= b - 0.05]  # check the printed words; pull b in if a stray word from the next line sneaks in
+            if not ins:
+                out.append((a, b)); continue
+            f, l = words[ins[0]], words[ins[-1]]
+            pw = words[ins[0] - 1] if ins[0] > 0 else None
+            nw = words[ins[-1] + 1] if ins[-1] + 1 < len(words) else None
+            lo = valley(pw["e"] - 0.1, f["s"] + 0.08) - 0.08 if pw else max(0.0, f["s"] - 0.1)
+            lo = max(lo, pw["s"] + 0.05) if pw else lo
+            hi = valley(l["e"] - 0.03, (nw["s"] + 0.12) if nw else l["e"] + max_end) if nw else l["e"] + 0.3
+            if nw:
+                hi = min(hi, nw["e"] - 0.05)
+            if out and lo <= out[-1][1] + 0.05:
+                out[-1] = (out[-1][0], round(max(out[-1][1], hi), 2))
+            else:
+                out.append((round(lo, 2), round(hi, 2)))
+            print(f"  seg {a:7.2f}-{b:7.2f} -> {out[-1][0]:7.2f}-{out[-1][1]:7.2f}  [{''.join(words[i]['w'] for i in ins)}]")
+        return out
+    for a, b in segs:
+        a2, b2 = a, b
+        while a2 - 0.01 > max(0.0, a - max_start) and loud(a2 - 0.01):
+            a2 -= 0.01
+        while b2 < b + max_end and any(loud(b2 + k * 0.01) for k in range(int(hold / 0.01))):
+            b2 += 0.01
+        if b2 >= b + max_end - 1e-6:  # speech runs straight into the next line: cut at the quietest point instead
+            grid = np.arange(b - 0.2, b + max_end, 0.01)
+            lv = [np.sqrt((v[int(t * sr):int((t + 0.03) * sr)] ** 2).mean()) for t in grid]
+            b2 = float(grid[int(np.argmin(lv))])
+        else:
+            b2 = min(b2 + 0.12, b + max_end)  # a breath of air after the last word
+        if out and a2 <= out[-1][1] + 0.05:
+            out[-1] = (out[-1][0], max(out[-1][1], b2))
+        else:
+            out.append((round(a2, 2), round(b2, 2)))
+        print(f"  seg {a:7.2f}-{b:7.2f} -> {out[-1][0]:7.2f}-{out[-1][1]:7.2f}")
+    return out
 
 
 def text_png(lines, path, w=W, h=None):
@@ -39,6 +97,8 @@ def text_png(lines, path, w=W, h=None):
 def main():
     master, out = sys.argv[1], sys.argv[2]
     segs = [tuple(float(x) for x in s.split("-")) for s in arg("--segs").split(",")]
+    if arg("--voice"):  # snap every segment to real silence so no sentence is cut off (user: "讓人把話說完")
+        segs = snap(segs, arg("--voice"), words=json.load(open(arg("--words"))) if arg("--words") else None)
     cw = int(arg("--crop-w", 1160)); fh = round(1080 * W / cw / 2) * 2
     tmp = tempfile.mkdtemp()
     title = os.path.join(tmp, "title.png"); endc = os.path.join(tmp, "end.png")
