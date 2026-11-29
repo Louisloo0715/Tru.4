@@ -636,6 +636,8 @@ def main():
         titles = []; chapters = []
         for bi, bl in enumerate(tl.blocks):
             cl = bl.get("cards", [])
+            if os.environ.get("SHORT_NO_CARDS") == "1" and bl.get("mode", "host") != "black":
+                cl = []  # Shorts: don't cover the footage with big cards (only black-screen hooks keep them)
             starts = [bl["t0"] + c["t"] if "t" in c else tl.src2out(c["src_t"], bi) for c in cl]
             for ci, c in enumerate(cl):
                 t0 = starts[ci]

@@ -6,6 +6,7 @@ usage: python3 -I make_short.py master.mp4 out.mp4 --segs "0-6.1,84.35-86.65,...
          [--end-audio music_stem.wav@176.7] [--crop-w 960] [--calm-edl edl.json] [--voice voice_stem.wav]
   --calm-edl: re-render each segment's picture from the EDL with CALM_FX=1 (no white flashes, no strobe flicker,
              no card flicker; audio still comes from the master) — Shorts must not strobe (user: "不要一直閃").
+             Big centre cards are dropped over footage (only black-screen hooks keep them): "不要完全擋住畫面".
   --voice: the master's voice stem (STEMS_DIR voice.wav); segments are snapped to real silence so no line is cut off.
 
 Layout (1080x1920): dark blurred copy of the frame's top 72 % (no ghost subtitles) fills the screen; the master is centre-cropped to crop-w x 1080
@@ -121,7 +122,7 @@ def main():
             va, vb = vis_range(a, b)  # audio a..b (whole sentence), picture va..vb, edges held as still frames
             vv = os.path.join(tmp, f"v{i}.mp4")
             subprocess.run(["python3", "-I", eng, arg("--calm-edl"), vv, "--video-only", "--range", f"{va},{vb}"],
-                           check=True, env=dict(os.environ, CALM_FX="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           check=True, env=dict(os.environ, CALM_FX="1", SHORT_NO_CARDS="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # trim stray picture changes in the first/last 0.4 s (title card, host flash, previous subtitle...)
             raw = subprocess.run(["ffmpeg", "-v", "error", "-i", vv, "-vf", "scale=96:54,format=gray", "-f", "rawvideo", "-"],
                                  capture_output=True).stdout
