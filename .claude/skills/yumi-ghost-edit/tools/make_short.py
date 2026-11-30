@@ -55,6 +55,7 @@ def snap(segs, voice_wav, thr=-40.0, hold=0.15, max_end=0.8, max_start=0.4, word
             nw = words[ins[-1] + 1] if ins[-1] + 1 < len(words) else None
             lo = valley(pw["e"] - 0.1, f["s"] + 0.08) - 0.08 if pw else max(0.0, f["s"] - 0.1)
             lo = max(lo, pw["s"] + 0.05) if pw else lo
+            lo = max(lo, a - max_start)  # never reach far back (e.g. across a silent chapter card)
             hi = valley(l["e"] - 0.03, (nw["s"] + 0.12) if nw else l["e"] + max_end) if nw else l["e"] + 0.3
             if nw:
                 hi = min(hi, nw["e"] - 0.05)
