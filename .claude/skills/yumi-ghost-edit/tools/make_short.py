@@ -123,7 +123,7 @@ def main():
             va, vb = vis_range(a, b)  # audio a..b (whole sentence), picture va..vb, edges held as still frames
             vv = os.path.join(tmp, f"v{i}.mp4")
             subprocess.run(["python3", "-I", eng, arg("--calm-edl"), vv, "--video-only", "--range", f"{va},{vb}"],
-                           check=True, env=dict(os.environ, CALM_FX="1", SHORT_NO_CARDS="1"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           check=True, env=dict(os.environ, CALM_FX="1", SHORT_NO_CARDS="1", CARD_SCALE=str(round(min(1.0, cw / 1280), 2))), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # trim stray picture changes in the first/last 0.4 s (title card, host flash, previous subtitle...)
             raw = subprocess.run(["ffmpeg", "-v", "error", "-i", vv, "-vf", "scale=96:54,format=gray", "-f", "rawvideo", "-"],
                                  capture_output=True).stdout

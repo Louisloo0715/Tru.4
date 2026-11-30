@@ -867,7 +867,7 @@ def main():
                 if t0 <= t < t1:
                     dt = t - t0
                     flick = 1.0 if (dt > 0.25 or CALM) else (0.3 if rng.random() < 0.4 else 1.0)
-                    sc = 1.08 - 0.08 * min(1, dt / 0.2)
+                    sc = (1.08 - 0.08 * min(1, dt / 0.2)) * float(os.environ.get("CARD_SCALE", "1"))
                     im = scale(img, sc)
                     cx_ = 500 if mode == "host" else W // 2
                     over(fr, im, cx_ - im.shape[1] // 2, H // 2 - 70 - im.shape[0] // 2,
